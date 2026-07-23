@@ -1,0 +1,15 @@
+--- firmware-dsdt.dsl
++++ patched-dsdt.dsl
+@@ RWAK
+-        \\_SB.PCI0.LPCB.EC0.RTEC ()
++        // Disabled by rz09-0369-acpi-fix: Linux has no SystemCMOS handler
++        // for VRTC here. RTEC only refreshes firmware RTC shadow values and
++        // otherwise aborts RWAK/_WAK with AE_NOT_EXIST during S3 resume.
+
+@@ ECRD and ECWT
+-        Case (duplicate-value) { redundant-body }
++        /* Later duplicate simple Case blocks removed for iasl compatibility. */
+
+@@ DefinitionBlock
+-        OEM revision: current firmware value
++        OEM revision: current firmware value + 1
