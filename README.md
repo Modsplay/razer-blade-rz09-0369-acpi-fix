@@ -76,7 +76,24 @@ grep CONFIG_ACPI_TABLE_UPGRADE /boot/config-$(uname -r)
 
 Secure Boot or kernel lockdown may prevent ACPI table replacement on some systems.
 
+On Arch/CachyOS with mkinitcpio:
+
+```bash
+sudo pacman -S --needed acpica cpio
+```
+
+There the kernel configuration is in `/proc/config.gz`:
+
+```bash
+zgrep CONFIG_ACPI_TABLE_UPGRADE /proc/config.gz
+```
+
 ## Install
+
+The installer detects `initramfs-tools` or `mkinitcpio`. On mkinitcpio systems,
+kernels whose package name ends in `-lts` keep the original firmware table, so
+the LTS boot entry can be used for recovery. Limine images are refreshed through
+`limine-mkinitcpio` when it is installed.
 
 ```bash
 git clone https://github.com/Modsplay/razer-blade-rz09-0369-acpi-fix.git
@@ -125,7 +142,10 @@ On the tested machine, the resume flash disappeared and no new `_WAK`/`RWAK` err
 sudo reboot
 ```
 
-Emergency manual rollback:
+On Arch/CachyOS, if the patched kernel does not boot, choose the LTS entry and
+run the uninstall script from there.
+
+Emergency manual rollback (initramfs-tools):
 
 ```bash
 sudo rm -f /usr/lib/firmware/acpi/DSDT.aml
@@ -137,6 +157,8 @@ sudo reboot
 ## Files
 
 - `scripts/install.sh` — validates the model, dumps, patches, compiles, validates, and installs.
+- `scripts/backend-*.sh` — initramfs-tools and mkinitcpio specifics.
+- `mkinitcpio/` — mkinitcpio hook and configuration drop-in.
 - `scripts/patch_dsdt.py` — narrowly scoped source transformation.
 - `scripts/verify.sh` — displays override and matching ACPI log entries.
 - `scripts/uninstall.sh` — removes the override and rebuilds initramfs.

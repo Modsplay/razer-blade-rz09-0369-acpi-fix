@@ -5,9 +5,6 @@ EXPECTED_PRODUCT='Blade 15 Base Model (Early 2021) - RZ09-0369'
 EXPECTED_VENDOR='Razer'
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK_DIR="${ROOT_DIR}/build"
-FIRMWARE_DIR='/usr/lib/firmware/acpi'
-AML_DEST="${FIRMWARE_DIR}/DSDT.aml"
-HOOK_DEST='/etc/initramfs-tools/hooks/rz09-0369-acpi-override'
 
 fail() { printf 'error: %s\n' "$*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || fail "Missing command: $1"; }
@@ -20,9 +17,31 @@ vendor="$(< /sys/class/dmi/id/sys_vendor)"
 [[ "$product" == "$EXPECTED_PRODUCT" ]] || fail "Unsupported product: $product"
 [[ "$vendor" == "$EXPECTED_VENDOR" ]] || fail "Unsupported vendor: $vendor"
 
-for cmd in acpidump acpixtract iasl cpio update-initramfs python3 sudo; do need "$cmd"; done
-[[ -r "/boot/config-$(uname -r)" ]] || fail "Cannot read /boot/config-$(uname -r)"
-grep -qx 'CONFIG_ACPI_TABLE_UPGRADE=y' "/boot/config-$(uname -r)" || fail 'Kernel lacks CONFIG_ACPI_TABLE_UPGRADE=y'
+# CachyOS ships an update-initramfs wrapper, so look for initramfs-tools itself.
+if [[ -r /usr/share/initramfs-tools/hook-functions ]]; then
+    BACKEND='initramfs-tools'
+elif command -v mkinitcpio >/dev/null 2>&1; then
+    BACKEND='mkinitcpio'
+else
+    fail 'Neither initramfs-tools nor mkinitcpio was found.'
+fi
+# shellcheck source=/dev/null
+source "$ROOT_DIR/scripts/backend-${BACKEND}.sh"
+
+for cmd in acpidump acpixtract iasl cpio python3 sudo; do need "$cmd"; done
+
+kernel_config() {
+    if [[ -r "/boot/config-$(uname -r)" ]]; then
+        cat "/boot/config-$(uname -r)"
+    elif [[ -r /proc/config.gz ]]; then
+        gzip -dc /proc/config.gz
+    else
+        fail 'Cannot find the running kernel configuration.'
+    fi
+}
+# Not grep -q: closing the pipe early would trip pipefail.
+kernel_config | grep -x 'CONFIG_ACPI_TABLE_UPGRADE=y' >/dev/null || fail 'Kernel lacks CONFIG_ACPI_TABLE_UPGRADE=y'
+backend_preflight
 
 printf 'Detected supported laptop: %s\n' "$product"
 printf 'This modifies the Linux initramfs only; it does not flash firmware.\n'
@@ -68,33 +87,7 @@ if sum(data) % 256:
 print(f'Validated AML: {len(data)} bytes, OEM revision 0x{struct.unpack_from("<I", data, 24)[0]:08X}')
 PY
 
-sudo mkdir -p "$FIRMWARE_DIR"
-if [[ -f "$AML_DEST" ]]; then
-    sudo cp -a "$AML_DEST" "${AML_DEST}.backup.$(date +%Y%m%d%H%M%S)"
-fi
-sudo install -m 0644 dsdt-patched.aml "$AML_DEST"
-
-sudo tee "$HOOK_DEST" >/dev/null <<'EOF'
-#!/bin/sh
-set -e
-PREREQ=""
-prereqs() { echo "$PREREQ"; }
-case "$1" in
-    prereqs) prereqs; exit 0 ;;
-esac
-. /usr/share/initramfs-tools/hook-functions
-WORKDIR="$(mktemp -d)"
-trap 'rm -rf "$WORKDIR"' EXIT
-mkdir -p "$WORKDIR/kernel/firmware/acpi"
-cp /usr/lib/firmware/acpi/DSDT.aml "$WORKDIR/kernel/firmware/acpi/DSDT.aml"
-(
-    cd "$WORKDIR"
-    find kernel -print0 | cpio --null -H newc --create > "$WORKDIR/acpi-override.cpio"
-)
-prepend_earlyinitramfs "$WORKDIR/acpi-override.cpio"
-EOF
-sudo chmod 0755 "$HOOK_DEST"
-sudo update-initramfs -u -k "$(uname -r)"
+backend_install "$WORK_DIR/dsdt-patched.aml"
 
 printf '\nInstalled successfully. Reboot, then run:\n'
 printf "  sudo dmesg | grep -iE 'ACPI.*override|Table Upgrade|DSDT'\n"

@@ -1,9 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
-AML='/usr/lib/firmware/acpi/DSDT.aml'
-HOOK='/etc/initramfs-tools/hooks/rz09-0369-acpi-override'
-command -v sudo >/dev/null || { echo 'sudo is required' >&2; exit 1; }
-command -v update-initramfs >/dev/null || { echo 'update-initramfs is required' >&2; exit 1; }
-sudo rm -f "$AML" "$HOOK"
-sudo update-initramfs -u -k all
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+fail() { printf 'error: %s\n' "$*" >&2; exit 1; }
+command -v sudo >/dev/null || fail 'sudo is required'
+# CachyOS ships an update-initramfs wrapper, so look for initramfs-tools itself.
+if [[ -r /usr/share/initramfs-tools/hook-functions ]]; then
+    BACKEND='initramfs-tools'
+elif command -v mkinitcpio >/dev/null 2>&1; then
+    BACKEND='mkinitcpio'
+else
+    fail 'Neither initramfs-tools nor mkinitcpio was found.'
+fi
+# shellcheck source=/dev/null
+source "$ROOT_DIR/scripts/backend-${BACKEND}.sh"
+backend_uninstall
 echo 'Override removed. Reboot to return to the firmware DSDT.'

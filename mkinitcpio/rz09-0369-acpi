@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# mkinitcpio install hook: put the patched RZ09-0369 DSDT in the early initramfs.
+# LTS kernels are skipped so there is always a boot entry using the stock table.
+
+build() {
+    local aml='/etc/initcpio/rz09-0369-acpi/DSDT.aml' pkgbase=''
+
+    if [[ -r "/usr/lib/modules/$KERNELVERSION/pkgbase" ]]; then
+        pkgbase="$(< "/usr/lib/modules/$KERNELVERSION/pkgbase")"
+    fi
+    if [[ "$pkgbase" == *-lts || "$KERNELVERSION" == *-lts ]]; then
+        msg2 'Leaving the firmware DSDT in place for %s' "$KERNELVERSION"
+        return 0
+    fi
+    if [[ ! -s "$aml" ]]; then
+        warning '%s is missing; using the firmware DSDT' "$aml"
+        return 0
+    fi
+    add_file_early "$aml" '/kernel/firmware/acpi/DSDT.aml'
+}
+
+help() {
+    echo 'Adds the patched Razer RZ09-0369 DSDT to the early initramfs (non-LTS kernels only).'
+}
