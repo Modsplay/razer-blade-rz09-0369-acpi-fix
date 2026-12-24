@@ -8,6 +8,7 @@ A reproducible Linux DSDT override for the **Razer Blade 15 Base Model (Early 20
 - DMI version: `6.04`
 - BIOS: `1.00` dated `2021-01-04`
 - Distribution: Pop!_OS 24.04 using `initramfs-tools` and systemd-boot
+- Distribution: Pop!_OS 26.04 using dracut and systemd-boot (kernel 7.2.15)
 - Sleep mode: S3/deep
 
 ## Symptoms
@@ -21,6 +22,8 @@ ACPI Error: Aborting method \\_SB.PCI0.LPCB.EC0.RTEC due to previous error (AE_N
 ACPI Error: Aborting method \\RWAK due to previous error (AE_NOT_EXIST)
 ACPI Error: Aborting method \\_WAK due to previous error (AE_NOT_EXIST)
 ```
+
+The laptop may also suspend again about 30 seconds after the lid is opened, because the aborted wake method never refreshes the lid state.
 
 The laptop usually resumes successfully, but the firmware's `_WAK` path aborts and the error text flashes before the desktop returns.
 
@@ -56,11 +59,13 @@ Only use this on the exact supported model. The installer refuses other DMI prod
 
 ## Requirements
 
-Debian/Ubuntu/Pop!_OS-style systems using `initramfs-tools`:
+Debian/Ubuntu/Pop!_OS-style systems using `initramfs-tools` or dracut:
 
 ```bash
-sudo apt install acpica-tools cpio initramfs-tools
+sudo apt install acpica-tools cpio
 ```
+
+The installer detects which one builds your initramfs. Do not install `initramfs-tools` on a dracut system.
 
 The running kernel must contain:
 
@@ -130,6 +135,7 @@ Emergency manual rollback:
 ```bash
 sudo rm -f /usr/lib/firmware/acpi/DSDT.aml
 sudo rm -f /etc/initramfs-tools/hooks/rz09-0369-acpi-override
+sudo rm -f /etc/dracut.conf.d/90-rz09-0369-acpi-override.conf
 sudo update-initramfs -u -k all
 sudo reboot
 ```
@@ -137,6 +143,7 @@ sudo reboot
 ## Files
 
 - `scripts/install.sh` — validates the model, dumps, patches, compiles, validates, and installs.
+- `scripts/initramfs-common.sh` — generator detection and paths shared by the install and uninstall scripts.
 - `scripts/patch_dsdt.py` — narrowly scoped source transformation.
 - `scripts/verify.sh` — displays override and matching ACPI log entries.
 - `scripts/uninstall.sh` — removes the override and rebuilds initramfs.

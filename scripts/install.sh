@@ -7,7 +7,8 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK_DIR="${ROOT_DIR}/build"
 FIRMWARE_DIR='/usr/lib/firmware/acpi'
 AML_DEST="${FIRMWARE_DIR}/DSDT.aml"
-HOOK_DEST='/etc/initramfs-tools/hooks/rz09-0369-acpi-override'
+# shellcheck source=scripts/initramfs-common.sh
+source "${ROOT_DIR}/scripts/initramfs-common.sh"
 
 fail() { printf 'error: %s\n' "$*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || fail "Missing command: $1"; }
@@ -23,8 +24,15 @@ vendor="$(< /sys/class/dmi/id/sys_vendor)"
 for cmd in acpidump acpixtract iasl cpio update-initramfs python3 sudo; do need "$cmd"; done
 [[ -r "/boot/config-$(uname -r)" ]] || fail "Cannot read /boot/config-$(uname -r)"
 grep -qx 'CONFIG_ACPI_TABLE_UPGRADE=y' "/boot/config-$(uname -r)" || fail 'Kernel lacks CONFIG_ACPI_TABLE_UPGRADE=y'
+generator="$(detect_initramfs_generator)" || fail 'Cannot tell whether dracut or initramfs-tools provides update-initramfs.'
+case "$generator" in
+    dracut) list_cmd=lsinitrd ;;
+    initramfs-tools) list_cmd=lsinitramfs ;;
+esac
+need "$list_cmd"
 
 printf 'Detected supported laptop: %s\n' "$product"
+printf 'Initramfs generator: %s\n' "$generator"
 printf 'This modifies the Linux initramfs only; it does not flash firmware.\n'
 printf 'A bad ACPI override can prevent Linux from booting. Continue? [y/N] '
 read -r answer
@@ -74,7 +82,15 @@ if [[ -f "$AML_DEST" ]]; then
 fi
 sudo install -m 0644 dsdt-patched.aml "$AML_DEST"
 
-sudo tee "$HOOK_DEST" >/dev/null <<'EOF'
+if [[ "$generator" == dracut ]]; then
+    # dracut ignores initramfs-tools hooks; drop one left by an older installer.
+    sudo rm -f "$HOOK_DEST"
+    sudo mkdir -p "$(dirname "$DRACUT_CONF_DEST")"
+    dracut_acpi_conf "$FIRMWARE_DIR" | sudo tee "$DRACUT_CONF_DEST" >/dev/null
+    sudo chmod 0644 "$DRACUT_CONF_DEST"
+else
+    sudo rm -f "$DRACUT_CONF_DEST"
+    sudo tee "$HOOK_DEST" >/dev/null <<'EOF'
 #!/bin/sh
 set -e
 PREREQ=""
@@ -93,8 +109,15 @@ cp /usr/lib/firmware/acpi/DSDT.aml "$WORKDIR/kernel/firmware/acpi/DSDT.aml"
 )
 prepend_earlyinitramfs "$WORKDIR/acpi-override.cpio"
 EOF
-sudo chmod 0755 "$HOOK_DEST"
+    sudo chmod 0755 "$HOOK_DEST"
+fi
 sudo update-initramfs -u -k "$(uname -r)"
+
+# Do not trust the exit status alone: confirm the table is in the image.
+image="/boot/initrd.img-$(uname -r)"
+listing="$(sudo "$list_cmd" "$image")" || fail "Cannot list $image"
+listing_has_override <<< "$listing" || fail "$image does not contain the DSDT override. Run scripts/uninstall.sh to roll back."
+printf 'Confirmed: %s contains the DSDT override.\n' "$image"
 
 printf '\nInstalled successfully. Reboot, then run:\n'
 printf "  sudo dmesg | grep -iE 'ACPI.*override|Table Upgrade|DSDT'\n"
