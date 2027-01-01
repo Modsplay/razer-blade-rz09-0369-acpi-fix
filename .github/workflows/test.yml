@@ -5,13 +5,12 @@ on:
   pull_request:
 
 jobs:
-  python-tests:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: python -m unittest discover -s tests -p 'test_*.py'
-      - run: python -m py_compile scripts/patch_dsdt.py
-      - run: for f in scripts/*.sh; do bash -n "$f"; done
+      - run: tests/run.sh
+      - run: shellcheck -x scripts/*.sh tests/*.sh
+      - run: sudo apt-get update && sudo apt-get install -y linux-headers-generic
+      - name: Build the module
+        run: make -C module KDIR="$(ls -d /usr/src/linux-headers-*-generic | sort -V | tail -1)"
