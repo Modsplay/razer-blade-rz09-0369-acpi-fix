@@ -5,3 +5,11 @@ build/
 *.cpio
 __pycache__/
 .pytest_cache/
+module/*.ko
+module/*.o
+module/*.mod
+module/*.mod.c
+module/.*.cmd
+module/.module-common.o
+module/Module.symvers
+module/modules.order

@@ -1,13 +1,14 @@
 # Razer Blade 15 RZ09-0369 Linux ACPI Resume Fix
 
-A reproducible Linux DSDT override for the **Razer Blade 15 Base Model (Early 2021), RZ09-0369** that removes the ACPI error flash seen while resuming from S3 suspend.
+A small Linux kernel module for the **Razer Blade 15 Base Model (Early 2021), RZ09-0369** that removes the ACPI error flash seen while resuming from S3 suspend.
 
 ## Tested configuration
 
 - Model: `Blade 15 Base Model (Early 2021) - RZ09-0369`
 - DMI version: `6.04`
 - BIOS: `1.00` dated `2021-01-04`
-- Distribution: Pop!_OS 24.04 using `initramfs-tools` and systemd-boot
+- Distribution: Pop!_OS 26.04
+- Kernels: suspend and resume tested on 7.2.15 and 7.3.9
 - Sleep mode: S3/deep
 
 ## Symptoms
@@ -22,59 +23,47 @@ ACPI Error: Aborting method \\RWAK due to previous error (AE_NOT_EXIST)
 ACPI Error: Aborting method \\_WAK due to previous error (AE_NOT_EXIST)
 ```
 
+The laptop may also suspend again about 30 seconds after the lid is opened, because the aborted wake method never refreshes the lid state.
+
 The laptop usually resumes successfully, but the firmware's `_WAK` path aborts and the error text flashes before the desktop returns.
 
 ## Root cause
 
-The vendor DSDT calls:
+The firmware's wake method, `_WAK`, calls `RWAK`, which calls:
 
 ```asl
-\\_SB.PCI0.LPCB.EC0.RTEC ()
+\_SB.PCI0.LPCB.EC0.RTEC ()
 ```
 
-from `RWAK`, which is called by `_WAK`. `RTEC` reads fields backed by a `SystemCMOS` operation region named `VRTC`. On the tested Linux kernel, that region has no handler during resume, producing `AE_NOT_EXIST` and aborting the rest of the wake method.
+`RTEC` reads the date and time through a `SystemCMOS` region declared under the embedded controller. Linux only provides a `SystemCMOS` handler for the RTC device, so the read fails with `AE_NOT_EXIST` and the rest of the wake method is skipped.
 
-This project:
+## The fix
 
-1. Dumps the machine's own ACPI tables.
-2. Decompiles its DSDT with the machine's SSDTs as externals.
-3. Removes only the `RTEC()` call in `RWAK`.
-4. Removes duplicate vendor `Case` entries in `ECRD` and `ECWT` solely so modern `iasl` can recompile the table.
-5. Increments the DSDT OEM revision so Linux accepts it as an upgrade.
-6. Compiles and validates the AML.
-7. Adds it to the early, uncompressed initramfs ACPI override archive.
+A small kernel module supplies the missing handler for that one device. `RTEC` then runs as the firmware intended, and so does the rest of `_WAK`.
 
-The repository does **not** redistribute Razer's complete DSDT. It patches the table extracted from the user's own firmware.
+- It loads only on the exact supported model.
+- It is read-only and limited to the clock registers.
+- It replaces no ACPI table and does not touch the BIOS or the boot images.
+- DKMS rebuilds it when the kernel is updated.
 
-## Warning
+## Upgrade from version 1
 
-This is an unofficial firmware workaround. It does not flash or permanently modify the BIOS, but a malformed ACPI override can prevent Linux from booting or cause hardware-management problems.
+**If you installed version 1, replace it.** Version 1 loaded a patched copy of the whole DSDT. That table contains memory addresses the firmware picks at boot, and they can change. When they do, the saved copy points at the wrong memory. On the tested laptop that happened nine days after installing it, and caused:
 
-Have another bootable kernel/initramfs entry or live USB available. Review the scripts before running them.
+- no touchpad (`cannonlake-pinctrl INT34BB:00: ... failed with error -16`)
+- missing USB ports and no PCIe hotplug for Thunderbolt
 
-Only use this on the exact supported model. The installer refuses other DMI product names.
+Version 2 does not have this problem. Its installer removes the version 1 files and rebuilds the boot images. Reboot afterwards.
+
+If the laptop is unusable until then, run `./scripts/uninstall.sh` and reboot.
 
 ## Requirements
 
-Debian/Ubuntu/Pop!_OS-style systems using `initramfs-tools`:
-
 ```bash
-sudo apt install acpica-tools cpio initramfs-tools
+sudo apt install dkms
 ```
 
-The running kernel must contain:
-
-```text
-CONFIG_ACPI_TABLE_UPGRADE=y
-```
-
-Check with:
-
-```bash
-grep CONFIG_ACPI_TABLE_UPGRADE /boot/config-$(uname -r)
-```
-
-Secure Boot or kernel lockdown may prevent ACPI table replacement on some systems.
+Kernel headers for the running kernel must be installed. With Secure Boot on, the DKMS signing key must be enrolled before the module can load.
 
 ## Install
 
@@ -82,66 +71,37 @@ Secure Boot or kernel lockdown may prevent ACPI table replacement on some system
 git clone https://github.com/Modsplay/razer-blade-rz09-0369-acpi-fix.git
 cd razer-blade-rz09-0369-acpi-fix
 ./scripts/install.sh
-sudo reboot
 ```
 
-The installer prompts before changing anything. Build artifacts and the unmodified DSL are retained in `build/`.
+The installer prompts before changing anything.
 
 ## Verify
 
-After reboot:
+Suspend the laptop, wake it, then run:
 
 ```bash
-sudo dmesg | grep -iE 'ACPI.*override|Table Upgrade|DSDT'
+./scripts/verify.sh
 ```
 
-A successful load looks similar to:
-
-```text
-ACPI: DSDT ACPI table found in initrd [kernel/firmware/acpi/DSDT.aml]
-ACPI: Table Upgrade: override [DSDT-ALASKA-  A M I ]
-ACPI: DSDT ... Physical table override, new table: ...
-```
-
-Suspend and wake the laptop:
-
-```bash
-systemctl suspend
-```
-
-Then check the new resume interval. Do not confuse the known boot-time `_REG` invocation with the fixed resume-time `_WAK` invocation:
-
-```bash
-sudo journalctl -k -b --since '2 minutes ago' \
-  | grep -E 'VRTC|SystemCMOS|RTEC|AE_NOT_EXIST|_WAK|_REG'
-```
-
-On the tested machine, the resume flash disappeared and no new `_WAK`/`RWAK` error was logged. A separate `RTEC` error can still occur once during initial boot through the EC `_REG` method; this project intentionally leaves that path untouched.
+One `RTEC` error during boot is expected, because the firmware first calls it before any module can load.
 
 ## Uninstall
 
 ```bash
 ./scripts/uninstall.sh
-sudo reboot
 ```
 
-Emergency manual rollback:
-
-```bash
-sudo rm -f /usr/lib/firmware/acpi/DSDT.aml
-sudo rm -f /etc/initramfs-tools/hooks/rz09-0369-acpi-override
-sudo update-initramfs -u -k all
-sudo reboot
-```
+This also removes the version 1 files, if present.
 
 ## Files
 
-- `scripts/install.sh` — validates the model, dumps, patches, compiles, validates, and installs.
-- `scripts/patch_dsdt.py` — narrowly scoped source transformation.
-- `scripts/verify.sh` — displays override and matching ACPI log entries.
-- `scripts/uninstall.sh` — removes the override and rebuilds initramfs.
-- `docs/technical-analysis.md` — detailed call path and design decisions.
-- `patches/change-summary.diff` — human-readable representation of the intentional firmware change.
+- `module/` - the kernel module and its DKMS configuration.
+- `scripts/install.sh` - checks the model, removes version 1, then builds, installs and loads the module.
+- `scripts/uninstall.sh` - removes the module and any version 1 files.
+- `scripts/verify.sh` - reports whether the fix is active and the last wake was clean.
+- `scripts/common.sh` - names and paths shared by the scripts.
+- `tests/run.sh` - tests that need neither root nor the laptop.
+- `docs/technical-analysis.md` - failure chain and design decisions.
 
 ## Reporting results
 
@@ -152,7 +112,7 @@ cat /sys/class/dmi/id/product_name
 cat /sys/class/dmi/id/product_version
 sudo dmidecode -s bios-version
 uname -a
-sudo dmesg | grep -iE 'ACPI.*override|Table Upgrade|DSDT'
+./scripts/verify.sh
 ```
 
 Do not upload ACPI tables unless you understand that they may contain machine-specific OEM data.

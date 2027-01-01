@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
-AML='/usr/lib/firmware/acpi/DSDT.aml'
-HOOK='/etc/initramfs-tools/hooks/rz09-0369-acpi-override'
-command -v sudo >/dev/null || { echo 'sudo is required' >&2; exit 1; }
-command -v update-initramfs >/dev/null || { echo 'update-initramfs is required' >&2; exit 1; }
-sudo rm -f "$AML" "$HOOK"
-sudo update-initramfs -u -k all
-echo 'Override removed. Reboot to return to the firmware DSDT.'
+# shellcheck source=scripts/common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+need sudo
+
+if [[ -d "/sys/module/$MODULE" ]]; then sudo modprobe -r "$MODULE"; fi
+if command -v dkms >/dev/null && [[ -n "$(dkms status -m "$DKMS_NAME" -v "$DKMS_VERSION")" ]]; then
+    sudo dkms remove -m "$DKMS_NAME" -v "$DKMS_VERSION" --all
+fi
+sudo rm -rf "$SRC_DEST"
+remove_legacy
+echo 'Removed.'
+if override_active; then echo 'Reboot to return to the firmware DSDT.'; fi
